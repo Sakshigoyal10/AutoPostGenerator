@@ -1,21 +1,21 @@
 // Supabase Edge Function: publish-posts
 // This function is invoked by pg_cron on a schedule.
-// It calls your Vercel-hosted Flask app's /api/cron/publish endpoint,
+// It calls your Flask app's /api/cron/publish endpoint,
 // passing the shared CRON_SECRET so Flask can verify the request.
 
 Deno.serve(async (_req) => {
-  const vercelAppUrl = Deno.env.get("VERCEL_APP_URL");
+  const appUrl = Deno.env.get("APP_URL");
   const cronSecret = Deno.env.get("CRON_SECRET");
 
-  if (!vercelAppUrl || !cronSecret) {
-    console.error("[publish-posts] Missing VERCEL_APP_URL or CRON_SECRET env vars.");
+  if (!appUrl || !cronSecret) {
+    console.error("[publish-posts] Missing APP_URL or CRON_SECRET env vars.");
     return new Response(
       JSON.stringify({ error: "Server misconfiguration: missing env vars." }),
       { status: 500, headers: { "Content-Type": "application/json" } }
     );
   }
 
-  const endpoint = `${vercelAppUrl}/api/cron/publish`;
+  const endpoint = `${appUrl}/api/cron/publish`;
 
   try {
     console.log(`[publish-posts] Calling Flask cron endpoint: ${endpoint}`);

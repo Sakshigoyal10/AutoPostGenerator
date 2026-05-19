@@ -5,8 +5,6 @@ from flask_login import LoginManager, login_required
 from config import Config
 from models.database import db, User
 
-# Detect if we're running inside Vercel (serverless)
-IS_VERCEL = os.environ.get('VERCEL') == '1'
 
 def create_app():
     app = Flask(__name__)
@@ -39,20 +37,16 @@ def create_app():
             return jsonify({'error': 'Unauthorized'}), 401
         return redirect(url_for('login', next=request.path))
     
-    # Initialize scheduler locally only
-    if not IS_VERCEL:
-        if not app.debug or os.environ.get('WERKZEUG_RUN_MAIN') == 'true':
-            try:
-                from services.scheduler import init_scheduler
-                init_scheduler(app)
-            except Exception as sched_err:
-                import logging
-                logging.getLogger(__name__).warning(
-                    f"[startup] Scheduler could not start (non-fatal): {sched_err}"
-                )
-    else:
-        import logging
-        logging.getLogger(__name__).info("[startup] Running on Vercel — APScheduler disabled.")
+    # Initialize scheduler for Render or other long-running deployments
+    if not app.debug or os.environ.get('WERKZEUG_RUN_MAIN') == 'true':
+        try:
+            from services.scheduler import init_scheduler
+            init_scheduler(app)
+        except Exception as sched_err:
+            import logging
+            logging.getLogger(__name__).warning(
+                f"[startup] Scheduler could not start (non-fatal): {sched_err}"
+            )
 
     # Register blueprints
     from routes.auth import auth_bp
@@ -127,10 +121,8 @@ def create_app():
     return app
 
 
-# Create app instance for Vercel
+# Create app instance
 app = create_app()
-
-# Vercel WSGI entry point
 application = app
 
 # Local development only

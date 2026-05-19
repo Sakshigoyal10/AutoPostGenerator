@@ -35,9 +35,6 @@ linkedin_debug.log
 debug_output.txt
 test_output.txt
 
-# === Vercel ===
-.vercel/
-
 # === Supabase local dev ===
 .supabase/
 
