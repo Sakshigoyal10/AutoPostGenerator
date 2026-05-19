@@ -53,8 +53,8 @@ class LinkedInAPI:
         
     def create_post(self, access_token, author_urn, text, image_url=None):
         """
-        Creates a post on LinkedIn using the REST Posts API (Version 202505).
-        Handles both Personal Profiles and Organization Pages.
+        Creates a post on LinkedIn using the stable v2 UGC Posts API.
+        Handles both personal profiles and organization pages.
         """
         is_org = "organization" in author_urn
 
@@ -62,85 +62,81 @@ class LinkedInAPI:
         if not text or not text.strip():
             raise ValueError("Post content is empty. Generate content before publishing.")
 
-        # LinkedIn allows up to 3000 chars; only trim if truly over the limit
         commentary = text[:2900] if len(text) > 2900 else text
-        
+
         headers = {
             'Authorization': f'Bearer {access_token}',
             'Content-Type': 'application/json',
-            'X-Restli-Protocol-Version': '2.0.0',
-            'LinkedIn-Version': '202505',
-            'X-Restli-Method': 'create'
+            'X-Restli-Protocol-Version': '2.0.0'
         }
 
-        # Core payload structure per 202505 specs
-        payload = {
-            "author": author_urn,
-            "commentary": commentary,
-            "visibility": "PUBLIC",
-            "distribution": {
-                "feedDistribution": "MAIN_FEED",
-                "targetEntities": [],
-                "thirdPartyDistributionChannels": []
+        share_content = {
+            "shareCommentary": {
+                "text": commentary
             },
-            "lifecycleState": "PUBLISHED",
-            "isReshareDisabledByAuthor": False
+            "shareMediaCategory": "NONE"
         }
 
-        # Specialized handling for Organizations
-        if is_org:
-            payload["isCommentaryOptional"] = False
-
-        # Add image content if provided
         if image_url:
             try:
-                # 1. Upload the image natively first
                 image_urn = self._upload_image(access_token, author_urn, image_url)
-                
-                # 2. Use media structure for full-size image
-                payload["content"] = {
-                    "media": {
-                        "id": image_urn,
-                        "title": "Shared via PostGenius AI"
+                share_content["shareMediaCategory"] = "IMAGE"
+                share_content["media"] = [
+                    {
+                        "status": "READY",
+                        "description": {"text": "Information and insights shared directly from the dashboard."},
+                        "media": image_urn,
+                        "title": {"text": "Shared via PostGenius AI"}
                     }
-                }
+                ]
             except Exception as e:
-                # Fallback to article link if native upload fails
                 with open('linkedin_debug.log', 'a', encoding='utf-8') as f:
-                    f.write(f"--- IMAGE UPLOAD FAILED ({datetime.now().isoformat()}) ---\n")
-                    f.write(f"Error: {str(e)}\n falling back to article link.\n")
-                
-                payload["content"] = {
-                    "article": {
-                        "source": image_url,
-                        "title": "Shared via PostGenius AI",
-                        "description": "Information and insights shared directly from the dashboard."
+                    f.write(f"--- IMAGE ASSET POST FALLBACK ({datetime.now().isoformat()}) ---\n")
+                    f.write(f"Error: {str(e)}\nUsing article preview fallback.\n")
+                share_content["shareMediaCategory"] = "ARTICLE"
+                share_content["media"] = [
+                    {
+                        "status": "READY",
+                        "originalUrl": image_url,
+                        "title": {"text": "Shared via PostGenius AI"},
+                        "description": {"text": "Information and insights shared directly from the dashboard."}
                     }
-                }
+                ]
+
+        payload = {
+            "author": author_urn,
+            "lifecycleState": "PUBLISHED",
+            "specificContent": {
+                "com.linkedin.ugc.ShareContent": share_content
+            },
+            "visibility": {
+                "com.linkedin.ugc.MemberNetworkVisibility": "PUBLIC"
+            }
+        }
 
         try:
             with open('linkedin_debug.log', 'a', encoding='utf-8') as f:
-                f.write(f"\n--- REST POST ATTEMPT (202505) ---\n")
+                f.write(f"\n--- UGC POST ATTEMPT ---\n")
                 f.write(f"Author: {author_urn} | IsOrg: {is_org}\n")
+                f.write(f"Payload: {payload}\n")
 
             response = requests.post(
-                'https://api.linkedin.com/rest/posts',
+                'https://api.linkedin.com/v2/ugcPosts',
                 headers=headers,
                 json=payload
             )
-            
+
             with open('linkedin_debug.log', 'a', encoding='utf-8') as f:
-                f.write(f"REST API Response ({response.status_code}): {response.text[:500]}\n")
+                f.write(f"UGC API Response ({response.status_code}): {response.text[:1000]}\n")
 
             if response.status_code in [200, 201]:
-                return response.headers.get('x-restli-id')
-            
-            # If failed, raise for status
+                return response.headers.get('x-restli-id') or response.json().get('id')
+
             response.raise_for_status()
-            
+
         except Exception as e:
             with open('linkedin_debug.log', 'a', encoding='utf-8') as f:
-                f.write(f"REST POST ERROR: {str(e)}\n")
+                f.write(f"UGC POST ERROR: {str(e)}\n")
             raise e
 
     def _upload_image(self, access_token, author_urn, image_url):
@@ -148,7 +144,6 @@ class LinkedInAPI:
         Downloads an image from URL and uploads it to LinkedIn as a media asset.
         Returns the media URN.
         """
-        # 1. Download image
         try:
             img_resp = requests.get(image_url, timeout=30)
             img_resp.raise_for_status()
@@ -156,40 +151,44 @@ class LinkedInAPI:
         except Exception as e:
             raise Exception(f"Image download failed: {str(e)}")
 
-        # 2. Initialize upload
         headers = {
             'Authorization': f'Bearer {access_token}',
             'Content-Type': 'application/json',
-            'LinkedIn-Version': '202505',
             'X-Restli-Protocol-Version': '2.0.0'
         }
-        
+
         init_payload = {
-            "initializeUploadRequest": {
-                "owner": author_urn
+            "registerUploadRequest": {
+                "owner": author_urn,
+                "recipes": ["urn:li:digitalmediaRecipe:feedshare-image"],
+                "serviceRelationships": [
+                    {
+                        "identifier": "urn:li:userGeneratedContent",
+                        "relationshipType": "OWNER"
+                    }
+                ]
             }
         }
-        
+
         init_resp = requests.post(
-            'https://api.linkedin.com/rest/images?action=initializeUpload',
+            'https://api.linkedin.com/v2/assets?action=registerUpload',
             headers=headers,
             json=init_payload
         )
         init_resp.raise_for_status()
         init_data = init_resp.json()
-        
-        upload_url = init_data['value']['uploadUrl']
-        image_urn = init_data['value']['image']
-        
-        # 3. Upload binary content
-        # No LinkedIn-Version or X-Restli headers needed for binary PUT to uploadUrl
+
+        upload_mechanism = init_data['value']['uploadMechanism']['com.linkedin.digitalmedia.uploading.MediaUploadHttpRequest']
+        upload_url = upload_mechanism['uploadUrl']
+        image_urn = init_data['value']['asset']
+
         upload_headers = {
             'Authorization': f'Bearer {access_token}',
             'Content-Type': 'application/octet-stream'
         }
         upload_resp = requests.put(upload_url, headers=upload_headers, data=img_data)
         upload_resp.raise_for_status()
-        
+
         return image_urn
 
     def get_organizations(self, access_token):
